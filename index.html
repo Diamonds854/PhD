@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="zh-TW" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>生字語詞大富翁 - 自訂題目版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <style>
+        body { font-family: 'Microsoft JhengHei', sans-serif; overflow: hidden; touch-action: manipulation; }
+        .word-cell { transition: all 0.2s ease; border: 1px solid rgba(255,255,255,0.5); }
+        .word-cell.active { transform: scale(1.1); z-index: 10; box-shadow: 0 0 15px rgba(255, 230, 109, 1); border-color: #fff; background-color: #f59e0b !important; }
+        
+        /* 搶答按鈕特效 */
+        .buzzer-btn { 
+            background: radial-gradient(circle at 30% 30%, #ef4444, #991b1b);
+            box-shadow: 0 8px 0 #7f1d1d, 0 15px 20px rgba(0,0,0,0.4);
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+        .buzzer-btn:active { transform: translateY(8px); box-shadow: 0 0 0 #7f1d1d, 0 5px 10px rgba(0,0,0,0.4); }
+        .buzzer-btn:disabled { filter: grayscale(100%); cursor: not-allowed; transform: translateY(8px); box-shadow: none; }
+
+        /* 動畫 */
+        @keyframes zoomIn { from { transform: scale(0.5); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        .zoom-text { animation: zoomIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+    </style>
+</head>
+<body class="h-full bg-gray-50 text-gray-800">
+
+    <div id="app" class="w-full h-full relative"></div>
+
+    <template id="tpl-landing">
+        <div class="flex flex-col items-center justify-center h-full p-4 bg-blue-50">
+            <div class="bg-white p-8 rounded-3xl shadow-xl max-w-md w-full text-center space-y-6">
+                <h1 class="text-3xl font-bold text-gray-800">生字大富翁</h1>
+                <p class="text-gray-500">請確認設備皆已連網</p>
+                <button onclick="initTeacher()" class="w-full py-4 text-xl font-bold text-white bg-indigo-600 rounded-xl shadow-lg hover:bg-indigo-700 transition">我是老師 (建立房間)</button>
+                <div class="relative flex py-2 items-center"><div class="flex-grow border-t border-gray-300"></div><span class="flex-shrink mx-4 text-gray-400">或是</span><div class="flex-grow border-t border-gray-300"></div></div>
+                <div class="bg-gray-50 p-4 rounded-xl">
+                    <input type="text" id="manualRoomId" placeholder="輸入房號" class="w-full p-3 border rounded-lg text-center text-lg mb-2 uppercase">
+                    <button onclick="studentManualJoin()" class="w-full py-3 bg-gray-200 hover:bg-gray-300 text-gray-700 font-bold rounded-lg">學生加入</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template id="tpl-teacher">
+        <div class="flex flex-col md:flex-row h-full">
+            <div class="flex-1 bg-slate-100 relative flex flex-col p-2 overflow-hidden">
+                
+                <div class="w-full bg-white p-2 mb-2 rounded-xl shadow-sm flex gap-2 items-center z-20">
+                    <span class="font-bold text-gray-500 whitespace-nowrap px-2">題目設定</span>
+                    <input type="text" id="newWordsInput" class="flex-1 border border-gray-300 rounded px-3 py-2 text-sm focus:outline-none focus:border-indigo-500" placeholder="在此輸入語詞，以空白鍵分隔 (例如: 蘋果 香蕉 貓咪)...">
+                    <button onclick="updateCustomWords()" class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 font-bold whitespace-nowrap shadow-sm">更新題目</button>
+                </div>
+
+                <div class="flex-1 flex items-center justify-center relative overflow-hidden">
+                    <div id="gameBoardArea" class="w-full max-w-[85vh] aspect-square relative shadow-2xl rounded-2xl bg-white"></div>
+                </div>
+            </div>
+
+            <div class="w-full md:w-80 bg-white border-l shadow-xl flex flex-col z-20">
+                <div class="p-4 bg-indigo-800 text-white text-center flex flex-col items-center">
+                    <div id="qrcode" class="flex justify-center bg-white p-2 rounded-lg mb-3 shadow-lg"></div>
+                    
+                    <div class="flex items-center gap-2 justify-center opacity-80 text-sm">
+                        <span>房間代號:</span>
+                        <span id="displayRoomId" class="font-mono font-bold text-lg underline cursor-pointer hover:text-yellow-300" onclick="copyId()">Loading...</span>
+                    </div>
+                </div>
+
+                <div class="flex-1 overflow-y-auto p-4 bg-gray-50">
+                    <h3 class="font-bold text-gray-500 mb-2 flex justify-between">
+                        <span>連線學生</span>
+                        <span id="studentCount" class="bg-gray-200 px-2 rounded-full text-xs flex items-center">0</span>
+                    </h3>
+                    <div id="studentList" class="space-y-2"></div>
+                </div>
+
+                <div class="p-4 border-t bg-white space-y-2">
+                    <button id="spinBtn" onclick="game.teacherSpin()" class="w-full py-4 bg-green-500 hover:bg-green-600 text-white rounded-xl font-bold text-xl shadow-md transition">開始轉動</button>
+                    <button id="resetBtn" onclick="game.resetRound()" class="w-full py-4 bg-gray-500 hover:bg-gray-600 text-white rounded-xl font-bold text-xl shadow-md transition hidden">下一題 (重置)</button>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template id="tpl-student">
+        <div class="h-full flex flex-col bg-slate-800 text-white relative">
+            <div class="p-4 flex justify-between items-center bg-slate-900">
+                <div class="font-bold text-lg" id="stNameDisplay">學生</div>
+                <div class="text-xs px-2 py-1 rounded bg-green-600" id="stStatus">已連線</div>
+            </div>
+            <div class="flex-1 flex flex-col items-center justify-center p-4 text-center">
+                <div id="stMsg" class="text-2xl text-gray-400 mb-8 animate-pulse">等待老師開始...</div>
+                <div id="stWord" class="text-6xl font-bold mb-12 hidden text-yellow-400 zoom-text"></div>
+                <button id="buzzerBtn" onclick="game.studentBuzz()" disabled class="buzzer-btn w-64 h-64 rounded-full text-4xl font-bold text-white border-8 border-white/10 flex flex-col items-center justify-center gap-2">
+                    <span>搶答</span>
+                </button>
+            </div>
+        </div>
+    </template>
+
+    <template id="tpl-login">
+        <div class="flex flex-col items-center justify-center h-full p-4 bg-gray-100">
+            <div class="bg-white p-8 rounded-3xl shadow-xl max-w-sm w-full space-y-4">
+                <h2 class="text-2xl font-bold text-center">加入房間: <span id="loginRoomId" class="text-indigo-600 font-mono"></span></h2>
+                <input type="text" id="inputName" placeholder="輸入你的名字" class="w-full px-4 py-3 border-2 border-gray-300 rounded-xl text-lg text-center outline-none focus:border-indigo-500">
+                <button onclick="joinGameConfirm()" class="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold text-xl shadow-md">加入遊戲</button>
+            </div>
+        </div>
+    </template>
+
+    <script>
+        // 資料與全域變數
+        // 預設語詞改為 let 以便修改
+        let words = ['手背', '斑點', '皺紋', '寶藏', '仔細', '藝術', '雖然', '創意', '收藏', '圍巾', '近視', '籃框', '失誤', '垃圾', '愉快', '曾經', '機會', '整齊', '醫生', '聽筒', '準備', '病毒', '淘氣', '蘋果', '吃藥', '樹幹', '乾枯', '雪白', '事實', '反射', '皮膚', '頭腦', '記憶', '打滾', '誤會', '北極'];
+        
+        let peer, myConn, connections = [];
+        let roomId = '', myName = '';
+        let isLocked = false;
+
+        function showTpl(id) { document.getElementById('app').innerHTML = document.getElementById(id).innerHTML; }
+
+        window.onload = () => {
+            const params = new URLSearchParams(window.location.search);
+            const joinId = params.get('join');
+            if (joinId) { roomId = joinId; showTpl('tpl-login'); document.getElementById('loginRoomId').textContent = joinId; } 
+            else { showTpl('tpl-landing'); }
+        };
+
+        // --- 老師端功能 ---
+        function initTeacher() {
+            showTpl('tpl-teacher');
+            renderBoard(); // 繪製盤面
+            
+            // 填入預設文字到輸入框
+            document.getElementById('newWordsInput').value = words.join(' ');
+
+            peer = new Peer(null, { debug: 1 });
+            peer.on('open', (id) => {
+                roomId = id;
+                document.getElementById('displayRoomId').textContent = id;
+                const joinUrl = `${window.location.href.split('?')[0]}?join=${id}`;
+                document.getElementById('qrcode').innerHTML = "";
+                // 修正：放大 QR Code
+                new QRCode(document.getElementById("qrcode"), { text: joinUrl, width: 160, height: 160 });
+            });
+            peer.on('connection', (conn) => {
+                conn.on('data', (data) => handleTeacherData(conn, data));
+                conn.on('close', () => { connections = connections.filter(c => c !== conn); updateStudentList(); });
+            });
+        }
+
+        // 新增：更新語詞邏輯
+        function updateCustomWords() {
+            const input = document.getElementById('newWordsInput').value;
+            // 過濾掉空字串
+            const newWords = input.split(' ').filter(w => w.trim() !== '');
+            
+            if (newWords.length < 4) {
+                alert("為了版面美觀，請至少輸入 4 個語詞喔！");
+                return;
+            }
+            
+            words = newWords;
+            game.resetRound(); // 重置遊戲狀態
+            renderBoard(); // 重新繪製盤面
+            alert(`更新成功！目前共有 ${words.length} 個語詞。`);
+        }
+
+        function handleTeacherData(conn, data) {
+            if (data.type === 'JOIN') {
+                conn.stName = data.name; conn.score = 0; connections.push(conn); updateStudentList();
+                conn.send({ type: 'WELCOME' });
+            } else if (data.type === 'BUZZ') {
+                game.handleBuzz(conn);
+            }
+        }
+
+        function updateStudentList() {
+            document.getElementById('studentCount').textContent = connections.length;
+            document.getElementById('studentList').innerHTML = connections.map(c => `
+                <div class="flex justify-between items-center bg-white p-2 rounded border text-sm">
+                    <span class="font-bold truncate w-20">${c.stName}</span>
+                    <div class="flex items-center gap-1">
+                        <span class="bg-blue-100 px-2 rounded text-blue-800 font-mono">${c.score}</span>
+                        <button onclick="addScore('${c.peer}', 1)" class="w-6 h-6 bg-green-100 text-green-700 rounded hover:bg-green-200">+</button>
+                    </div>
+                </div>`).join('');
+        }
+        function addScore(pid, pt) { const c = connections.find(x => x.peer === pid); if(c){ c.score += pt; updateStudentList(); } }
+        function copyId() { navigator.clipboard.writeText(roomId); alert("房號已複製"); }
+
+        // --- 學生端功能 ---
+        function studentManualJoin() {
+            const val = document.getElementById('manualRoomId').value.trim();
+            if(!val) return alert("請輸入房號");
+            roomId = val; showTpl('tpl-login'); document.getElementById('loginRoomId').textContent = roomId;
+        }
+
+        function joinGameConfirm() {
+            const val = document.getElementById('inputName').value.trim();
+            if(!val) return alert("請輸入名字");
+            myName = val; showTpl('tpl-student');
+            document.getElementById('stNameDisplay').textContent = myName;
+            document.getElementById('stStatus').className = "text-xs px-2 py-1 rounded bg-yellow-600";
+
+            peer = new Peer();
+            peer.on('open', () => {
+                const conn = peer.connect(roomId);
+                conn.on('open', () => {
+                    myConn = conn;
+                    document.getElementById('stStatus').className = "text-xs px-2 py-1 rounded bg-green-600";
+                    conn.send({ type: 'JOIN', name: myName });
+                });
+                conn.on('data', handleStudentData);
+                conn.on('error', () => alert("連線失敗，請檢查房號"));
+            });
+        }
+
+        function handleStudentData(data) {
+            const msg = document.getElementById('stMsg');
+            const word = document.getElementById('stWord');
+            const btn = document.getElementById('buzzerBtn');
+
+            if (data.type === 'SPIN_START') {
+                msg.textContent = "轉動中..."; word.classList.add('hidden'); btn.disabled = true; btn.style.background = "";
+            } else if (data.type === 'SPIN_RESULT') {
+                msg.textContent = "請搶答！"; word.textContent = data.word; word.classList.remove('hidden'); btn.disabled = false;
+            } else if (data.type === 'WIN_ACK') {
+                msg.textContent = "🏆 搶答成功！"; btn.style.background = "#22c55e"; btn.disabled = true;
+            } else if (data.type === 'LOSE_ACK') {
+                msg.textContent = `❌ ${data.winner} 先搶到了`; btn.disabled = true; btn.style.opacity = "0.5";
+            } else if (data.type === 'RESET') {
+                msg.textContent = "準備下一題..."; word.classList.add('hidden'); btn.disabled = true; btn.style.background = ""; btn.style.opacity = "1";
+            }
+        }
+
+        // --- 遊戲邏輯 ---
+        const game = {
+            teacherSpin: function() {
+                if(connections.length === 0 && !confirm("沒人連線，要開始嗎？")) return;
+                
+                document.getElementById('spinBtn').classList.add('hidden');
+                
+                // 重置顯示
+                const topArea = document.getElementById('centerWordDisplay');
+                const botArea = document.getElementById('centerWinnerDisplay');
+                topArea.textContent = "...";
+                topArea.classList.remove('text-indigo-600', 'zoom-text');
+                botArea.innerHTML = '<span class="text-gray-400">轉動中...</span>';
+                botArea.className = "flex-1 flex items-center justify-center bg-gray-50 text-xl font-bold";
+
+                isLocked = true;
+                connections.forEach(c => c.send({ type: 'SPIN_START' }));
+                
+                let idx = 0, count = 0;
+                const total = 25 + Math.random() * 15;
+                const interval = setInterval(() => {
+                    document.querySelectorAll('.word-cell').forEach(e => e.classList.remove('active'));
+                    // 根據當前語詞數量動態計算
+                    idx = (idx + 1) % words.length;
+                    
+                    const el = document.querySelector(`[data-index="${idx}"]`);
+                    if(el) el.classList.add('active');
+                    
+                    count++;
+                    if(count > total) {
+                        clearInterval(interval);
+                        const finalWord = words[idx];
+                        isLocked = false;
+                        
+                        connections.forEach(c => c.send({ type: 'SPIN_RESULT', word: finalWord }));
+                        
+                        topArea.textContent = finalWord;
+                        topArea.classList.add('zoom-text', 'text-indigo-600');
+                        botArea.innerHTML = '<span class="text-green-600 animate-pulse">請搶答！</span>';
+                    }
+                }, 70);
+            },
+            
+            handleBuzz: function(winnerConn) {
+                if(isLocked) return;
+                isLocked = true;
+                
+                winnerConn.send({ type: 'WIN_ACK' });
+                connections.forEach(c => { if (c !== winnerConn) c.send({ type: 'LOSE_ACK', winner: winnerConn.stName }); });
+
+                const botArea = document.getElementById('centerWinnerDisplay');
+                botArea.innerHTML = `<div class="flex flex-col items-center"><div class="text-sm text-gray-500">搶答成功</div><div class="text-3xl md:text-5xl text-red-600 mt-1">${winnerConn.stName}</div></div>`;
+                botArea.className = "flex-1 flex items-center justify-center bg-yellow-100 zoom-text font-bold"; // 修正：取消虛線
+                
+                document.getElementById('resetBtn').classList.remove('hidden');
+            },
+
+            resetRound: function() {
+                isLocked = false;
+                document.querySelectorAll('.word-cell').forEach(e => e.classList.remove('active'));
+                
+                document.getElementById('centerWordDisplay').textContent = "準備開始";
+                document.getElementById('centerWordDisplay').classList.remove('zoom-text', 'text-indigo-600');
+                
+                const botArea = document.getElementById('centerWinnerDisplay');
+                botArea.innerHTML = "等待轉動";
+                botArea.className = "flex-1 flex items-center justify-center bg-gray-50 text-gray-400 font-bold";
+
+                document.getElementById('spinBtn').classList.remove('hidden');
+                document.getElementById('resetBtn').classList.add('hidden');
+                connections.forEach(c => c.send({ type: 'RESET' }));
+            },
+
+            studentBuzz: function() {
+                if(myConn) {
+                    document.getElementById('buzzerBtn').disabled = true;
+                    myConn.send({ type: 'BUZZ' });
+                }
+            }
+        };
+
+        // --- 繪製盤面 (動態計算) ---
+        function renderBoard() {
+            const area = document.getElementById('gameBoardArea');
+            const total = words.length;
+            
+            // 動態分配四邊的數量
+            // 盡量均分: q = 商, r = 餘數
+            const q = Math.floor(total / 4);
+            const r = total % 4;
+            
+            // 分配邏輯：上方(多1?), 右方(多1?), 下方(多1?), 左方
+            const countTop = q + (r > 0 ? 1 : 0);
+            const countRight = q + (r > 1 ? 1 : 0);
+            const countBottom = q + (r > 2 ? 1 : 0);
+            const countLeft = q;
+
+            // 計算索引範圍
+            const rangeTop = [0, countTop];
+            const rangeRight = [countTop, countTop + countRight];
+            const rangeBottom = [countTop + countRight, countTop + countRight + countBottom];
+            const rangeLeft = [countTop + countRight + countBottom, total];
+
+            area.innerHTML = `
+                <div class="relative w-full h-full bg-blue-50 overflow-hidden rounded-2xl">
+                    <div class="absolute top-0 left-0 right-0 h-[13%] flex">${gRow(rangeTop[0], rangeTop[1])}</div>
+                    <div class="absolute top-[13%] bottom-[13%] right-0 w-[13%] flex flex-col">${gRow(rangeRight[0], rangeRight[1])}</div>
+                    <div class="absolute bottom-0 left-0 right-0 h-[13%] flex flex-row-reverse">${gRow(rangeBottom[0], rangeBottom[1])}</div>
+                    <div class="absolute top-[13%] bottom-[13%] left-0 w-[13%] flex flex-col-reverse">${gRow(rangeLeft[0], rangeLeft[1])}</div>
+
+                    <div class="absolute inset-[14%] bg-white rounded-xl shadow-inner border border-gray-100 overflow-hidden flex flex-col">
+                        <div id="centerWordDisplay" class="h-[60%] flex items-center justify-center text-5xl md:text-7xl font-bold text-gray-300">
+                            準備開始
+                        </div>
+                        <div id="centerWinnerDisplay" class="flex-1 flex items-center justify-center text-xl md:text-2xl font-bold text-gray-400 bg-gray-50">
+                            等待轉動
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        function gRow(s, e) {
+            if (s >= e) return ''; // 防止錯誤
+            return new Array(e-s).fill(0).map((_, i) => 
+                `<div class="word-cell flex-1 flex items-center justify-center bg-white text-slate-700 font-bold text-xs md:text-base select-none truncate px-1" data-index="${s+i}" title="${words[s+i]}">${words[(s+i)]}</div>`
+            ).join('');
+        }
+    </script>
+</body>
+</html>
